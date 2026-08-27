@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>성적표 반명 자동 삽입 도구</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://unpkg.com/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root {
+    --accent: #2563eb;
+    --accent-dark: #1d4ed8;
+    --border: #e2e8f0;
+    --bg-soft: #f8fafc;
+    --text: #1e293b;
+    --text-mute: #64748b;
+    --danger: #dc2626;
+    --ok: #16a34a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 16px 80px;
+    font-family: -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    color: var(--text); background: #ffffff;
+    display: flex; justify-content: center;
+  }
+  .wrap { width: 100%; max-width: 860px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: var(--text-mute); font-size: 14px; margin-bottom: 28px; line-height: 1.6; }
+  .card {
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 20px 22px; margin-bottom: 16px; background: #fff;
+  }
+  .card.disabled { opacity: 0.45; pointer-events: none; }
+  .step-title {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 15px; font-weight: 600; margin-bottom: 14px;
+  }
+  .step-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 12px; flex-shrink: 0;
+  }
+  .drop {
+    border: 1.5px dashed var(--border); border-radius: 8px;
+    padding: 18px; text-align: center; font-size: 13px; color: var(--text-mute);
+    cursor: pointer; transition: 0.15s; background: var(--bg-soft);
+  }
+  .drop:hover, .drop.dragover { border-color: var(--accent); background: #eff6ff; color: var(--accent); }
+  .drop input { display: none; }
+  .file-ok { color: var(--ok); font-size: 13px; margin-top: 8px; }
+  .hint { color: var(--text-mute); font-size: 12px; margin-top: 6px; line-height: 1.5; }
+  code { background: var(--bg-soft); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  select, input[type=text], input[type=number] {
+    border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px;
+    font-size: 13px; font-family: inherit; width: 100%;
+  }
+  label.field { display: block; font-size: 12.5px; color: var(--text-mute); margin-bottom: 5px; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 140px; }
+  .btn {
+    background: var(--accent); color: #fff; border: none; border-radius: 7px;
+    padding: 10px 18px; font-size: 14px; font-weight: 500; cursor: pointer;
+  }
+  .btn:hover { background: var(--accent-dark); }
+  .btn:disabled { background: #cbd5e1; cursor: not-allowed; }
+  .btn.secondary { background: #fff; color: var(--accent); border: 1px solid var(--accent); }
+  .btn.secondary:hover { background: #eff6ff; }
+  .preview-box { display: flex; gap: 20px; align-items: flex-start; margin-top: 14px; flex-wrap: wrap; }
+  .preview-box img { max-width: 320px; border: 1px solid var(--border); border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--text-mute); font-weight: 600; }
+  .stat-grid { display: flex; gap: 20px; margin-bottom: 14px; flex-wrap: wrap; }
+  .stat { background: var(--bg-soft); border-radius: 8px; padding: 10px 16px; }
+  .stat .num { font-size: 20px; font-weight: 700; }
+  .stat.warn .num { color: var(--danger); }
+  .stat.ok .num { color: var(--ok); }
+  .stat .label { font-size: 12px; color: var(--text-mute); }
+  .status { font-size: 13px; margin-top: 10px; color: var(--text-mute); }
+  .status.err { color: var(--danger); }
+  .status.ok { color: var(--ok); }
+  .badge { font-size: 11px; padding: 2px 7px; border-radius: 20px; }
+  .badge.miss { background: #fee2e2; color: var(--danger); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📋 성적표 반명 자동 삽입 도구</h1>
+  <div class="sub">
+    성적표 PDF와 반 배정 엑셀을 올리면, 이름을 자동으로 매칭해 각 학생 성적표에 반명을 삽입합니다.<br>
+    모든 처리는 <b>이 브라우저 안에서만</b> 이루어지며, 파일이 외부 서버로 전송되지 않습니다.
+  </div>
+
+  <!-- STEP 1: PDF -->
+  <div class="card">
+    <div class="step-title"><span class="step-num">1</span>성적표 PDF 업로드</div>
+    <div class="drop" id="pdfDrop">
+      PDF 파일을 여기에 드래그하거나 클릭해서 선택하세요
+      <input type="file" id="pdfInput" accept="application/pdf">
+    </div>
+    <div class="file-ok" id="pdfStatus"></div>
+    <div style="margin-top:8px">
+      <button class="btn secondary" id="debugBtn" style="display:none; font-size:12px; padding:6px 12px">디버그: 추출된 텍스트 확인</button>
+    </div>
+    <pre id="debugBox" style="display:none; white-space:pre-wrap; background:#0f172a; color:#e2e8f0; padding:12px; border-radius:8px; font-size:12px; max-height:300px; overflow:auto; margin-top:8px"></pre>
+  </div>
+
+  <!-- STEP 2: Excel -->
+  <div class="card">
+    <div class="step-title"><span class="step-num">2</span>반 배정 엑셀 업로드</div>
+    <div class="drop" id="excelDrop">
+      엑셀 파일(.xlsx)을 여기에 드래그하거나 클릭해서 선택하세요
+      <input type="file" id="excelInput" accept=".xlsx,.xls">
+    </div>
+    <div class="file-ok" id="excelStatus"></div>
+    <div class="hint">첫 번째 시트만 읽습니다. 첫 번째 행은 컬럼명(헤더)으로 간주합니다.</div>
+  </div>
+
+  <!-- STEP 3: Font -->
+  <div class="card">
+    <div class="step-title"><span class="step-num">3</span>한글 폰트 파일 업로드</div>
+    <div class="drop" id="fontDrop">
+      TTF/OTF 폰트 파일을 여기에 드래그하거나 클릭해서 선택하세요
+      <input type="file" id="fontInput" accept=".ttf,.otf">
+    </div>
+    <div class="file-ok" id="fontStatus"></div>
+    <div class="hint">
+      PDF에 한글을 새로 그려 넣으려면 한글 폰트 파일이 필요합니다.<br>
+      <b>휴먼둥근헤드라인 보통 / HMKMRHD.TTF</b>를 선택해주세요. 보통 <code>C:\Windows\Fonts\HMKMRHD.TTF</code> 경로에 있습니다.
+    </div>
+  </div>
+
+  <!-- STEP 4: Column mapping -->
+  <div class="card disabled" id="mappingCard">
+    <div class="step-title"><span class="step-num">4</span>엑셀 컬럼 선택</div>
+    <div class="row">
+      <div>
+        <label class="field">이름이 들어있는 컬럼</label>
+        <select id="nameColSelect"></select>
+      </div>
+      <div>
+        <label class="field">반명이 들어있는 컬럼</label>
+        <select id="classColSelect"></select>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 5: Options + preview -->
+  <div class="card disabled" id="optionsCard">
+    <div class="step-title"><span class="step-num">5</span>삽입 위치 조정 (미리보기로 확인)</div>
+    <div class="row">
+      <div>
+        <label class="field">오른쪽 끝에서부터 거리 (pt)</label>
+        <input type="number" id="xOffset" value="100">
+      </div>
+      <div>
+        <label class="field">위쪽 끝에서부터 거리 (pt)</label>
+        <input type="number" id="yOffset" value="35">
+      </div>
+      <div>
+        <label class="field">글자 크기 (pt)</label>
+        <input type="number" id="fontSize" value="16">
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div style="flex:2">
+        <label class="field">표시 형식 (｛반명｝ 자리에 실제 반명이 들어갑니다)</label>
+        <input type="text" id="template" value="｛반명｝">
+      </div>
+    </div>
+    <div style="margin-top:14px">
+      <button class="btn secondary" id="previewBtn">미리보기 생성</button>
+    </div>
+    <div class="preview-box" id="previewBox"></div>
+  </div>
+
+  <!-- STEP 6: Run -->
+  <div class="card disabled" id="runCard">
+    <div class="step-title"><span class="step-num">6</span>전체 처리 실행</div>
+    <button class="btn" id="runBtn">반명 자동 삽입 실행</button>
+    <div class="status" id="runStatus"></div>
+  </div>
+
+  <!-- Results -->
+  <div class="card" id="resultsCard" style="display:none">
+    <div class="step-title">✅ 처리 결과</div>
+    <div class="stat-grid" id="statGrid"></div>
+    <div id="unmatchedWrap"></div>
+    <div style="margin-top:18px; display:flex; gap:10px; flex-wrap:wrap">
+      <button class="btn" id="downloadCombinedBtn">통합 PDF 다운로드</button>
+      <button class="btn secondary" id="downloadZipBtn">반별 분리 PDF (ZIP) 다운로드</button>
+    </div>
+  </div>
+
+  <div style="text-align:center; color:#94a3b8; font-size:12px; margin-top:36px; padding-top:16px; border-top:1px solid var(--border)">
+    © 2026. Megastudy Ssong. All rights reserved.
+  </div>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+let pdfArrayBuffer = null;
+let excelRows = null; // array of arrays, row 0 = header
+let fontBytes = null;
+let blocks = []; // {startPage, endPage, studentId, studentName, matchedClass}
+let combinedResultBytes = null;
+let groupedResultDocs = null; // {className: Uint8Array}
+
+function setStatus(el, msg, ok=true) {
+  el.textContent = msg;
+  el.className = "file-ok" + (ok ? "" : " status err");
+}
+
+function enableCard(id) {
+  document.getElementById(id).classList.remove("disabled");
+}
+
+function setupDrop(dropId, inputId, onFile) {
+  const drop = document.getElementById(dropId);
+  const input = document.getElementById(inputId);
+  drop.addEventListener("click", () => input.click());
+  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("dragover"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("dragover"));
+  drop.addEventListener("drop", e => {
+    e.preventDefault(); drop.classList.remove("dragover");
+    if (e.dataTransfer.files.length) onFile(e.dataTransfer.files[0]);
+  });
+  input.addEventListener("change", e => {
+    if (e.target.files.length) onFile(e.target.files[0]);
+  });
+}
+
+// ---------- STEP 1: PDF ----------
+setupDrop("pdfDrop", "pdfInput", async file => {
+  try {
+    pdfArrayBuffer = await file.arrayBuffer();
+    setStatus(document.getElementById("pdfStatus"), `✓ ${file.name} 업로드 완료 - 학생 구분 분석 중...`);
+    blocks = await extractBlocks(pdfArrayBuffer.slice(0));
+    document.getElementById("debugBtn").style.display = "inline-block";
+    if (blocks.length === 0) {
+      setStatus(document.getElementById("pdfStatus"),
+        `✗ ${file.name} - 학생을 한 명도 인식하지 못했습니다. 아래 "디버그" 버튼을 눌러 실제 추출된 텍스트를 확인해주세요.`, false);
+    } else {
+      setStatus(document.getElementById("pdfStatus"), `✓ ${file.name} - 학생 ${blocks.length}명 페이지 구분 완료`);
+    }
+    checkReadyForMapping();
+  } catch (err) {
+    console.error(err);
+    setStatus(document.getElementById("pdfStatus"), "✗ PDF 처리 중 오류: " + err.message, false);
+  }
+});
+
+document.getElementById("debugBtn").addEventListener("click", () => {
+  const box = document.getElementById("debugBox");
+  if (box.style.display === "none") {
+    box.textContent = lastPageTextsDebug.slice(0, 3).map((t, i) => `--- 페이지 ${i + 1} ---\n${t}`).join("\n\n");
+    box.style.display = "block";
+  } else {
+    box.style.display = "none";
+  }
+});
+
+function reconstructPageText(items) {
+  // pdf.js는 텍스트 조각을 화면 순서가 아닌 내부 저장 순서로 반환할 수 있으므로
+  // 좌표(transform)를 기준으로 줄 단위로 재정렬해서 읽는 순서를 복원한다.
+  const rows = [];
+  const yTolerance = 3;
+  items.forEach(it => {
+    if (!it.str || !it.str.trim()) return;
+    const x = it.transform[4];
+    const y = it.transform[5];
+    let row = rows.find(r => Math.abs(r.y - y) < yTolerance);
+    if (!row) { row = { y, items: [] }; rows.push(row); }
+    row.items.push({ x, str: it.str });
+  });
+  rows.sort((a, b) => b.y - a.y); // 위 -> 아래
+  rows.forEach(r => r.items.sort((a, b) => a.x - b.x)); // 왼 -> 오른쪽
+  return rows.map(r => r.items.map(i => i.str).join(" ")).join(" \n ");
+}
+
+let lastPageTextsDebug = [];
+
+async function extractBlocks(buffer) {
+  const doc = await pdfjsLib.getDocument({ data: buffer }).promise;
+  const numPages = doc.numPages;
+  // 공백을 전부 제거한 뒤 매칭한다 (한글 글자 단위로 조각나며 생기는 불필요한 공백 대응)
+  const headerRegex = /(\d{6,8})([가-힣]{2,10}[A-Za-z]?)(\d{4}년\d{1,2}월\d{1,2}일)/;
+  const pageTexts = [];
+  for (let p = 1; p <= numPages; p++) {
+    const page = await doc.getPage(p);
+    const content = await page.getTextContent();
+    pageTexts.push(reconstructPageText(content.items));
+  }
+  lastPageTextsDebug = pageTexts;
+  const found = [];
+  for (let i = 0; i < numPages; i++) {
+    const t = pageTexts[i];
+    const flat = t.replace(/\s+/g, ""); // 글자 단위 공백 제거 후 검색
+    if (flat.includes("응시") && flat.includes("이름") && flat.includes("실시일")) {
+      const m = flat.match(headerRegex);
+      if (m) {
+        found.push({ startPage: i, studentId: m[1], studentName: m[2].trim() });
+      }
+    }
+  }
+  for (let i = 0; i < found.length; i++) {
+    found[i].endPage = (i + 1 < found.length) ? found[i + 1].startPage : numPages; // exclusive
+  }
+  return found;
+}
+
+// ---------- STEP 2: Excel ----------
+setupDrop("excelDrop", "excelInput", async file => {
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, { type: "array" });
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    excelRows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+    setStatus(document.getElementById("excelStatus"), `✓ ${file.name} - ${excelRows.length - 1}개 행 로드 완료 (시트: ${wb.SheetNames[0]})`);
+    populateColumnSelects();
+    checkReadyForMapping();
+  } catch (err) {
+    console.error(err);
+    setStatus(document.getElementById("excelStatus"), "✗ 엑셀 처리 중 오류: " + err.message, false);
+  }
+});
+
+function populateColumnSelects() {
+  const header = excelRows[0] || [];
+  const nameSel = document.getElementById("nameColSelect");
+  const classSel = document.getElementById("classColSelect");
+  nameSel.innerHTML = "";
+  classSel.innerHTML = "";
+  header.forEach((h, idx) => {
+    const label = (h === "" || h === undefined) ? `(컬럼 ${idx + 1})` : String(h);
+    const opt1 = new Option(label, idx);
+    const opt2 = new Option(label, idx);
+    nameSel.add(opt1);
+    classSel.add(opt2);
+  });
+  // 이름/반 이라는 글자가 포함된 컬럼을 기본 선택
+  header.forEach((h, idx) => {
+    const s = String(h);
+    if (s.includes("이름") || s.includes("성명")) nameSel.value = idx;
+    if (s.includes("반")) classSel.value = idx;
+  });
+  enableCard("mappingCard");
+}
+
+// ---------- STEP 3: Font ----------
+setupDrop("fontDrop", "fontInput", async file => {
+  try {
+    fontBytes = await file.arrayBuffer();
+    setStatus(document.getElementById("fontStatus"), `✓ ${file.name} 업로드 완료`);
+    checkReadyForMapping();
+  } catch (err) {
+    setStatus(document.getElementById("fontStatus"), "✗ 폰트 파일 오류: " + err.message, false);
+  }
+});
+
+function checkReadyForMapping() {
+  if (pdfArrayBuffer && excelRows && fontBytes) {
+    enableCard("optionsCard");
+    enableCard("runCard");
+  }
+}
+
+// ---------- name -> class map ----------
+function buildNameClassMap() {
+  const nameIdx = parseInt(document.getElementById("nameColSelect").value, 10);
+  const classIdx = parseInt(document.getElementById("classColSelect").value, 10);
+  const map = new Map();
+  for (let r = 1; r < excelRows.length; r++) {
+    const row = excelRows[r];
+    if (!row) continue;
+    const name = String(row[nameIdx] ?? "").trim();
+    const cls = String(row[classIdx] ?? "").trim();
+    if (name) map.set(name, cls);
+  }
+  return map;
+}
+
+function applyMatching() {
+  const map = buildNameClassMap();
+  blocks.forEach(b => {
+    b.matchedClass = map.has(b.studentName) ? map.get(b.studentName) : null;
+  });
+}
+
+// ---------- STEP 5: Preview ----------
+document.getElementById("previewBtn").addEventListener("click", async () => {
+  const box = document.getElementById("previewBox");
+  box.innerHTML = "처리 중...";
+  try {
+    applyMatching();
+    const sample = blocks.find(b => b.matchedClass) || blocks[0];
+    if (!sample) { box.innerHTML = "미리볼 학생을 찾지 못했습니다."; return; }
+
+    const { PDFDocument, rgb } = PDFLib;
+    const srcDoc = await PDFDocument.load(pdfArrayBuffer.slice(0));
+    const previewDoc = await PDFDocument.create();
+    previewDoc.registerFontkit(fontkit);
+    const font = await previewDoc.embedFont(fontBytes.slice(0), { subset: true });
+    const [copied] = await previewDoc.copyPages(srcDoc, [sample.startPage]);
+    previewDoc.addPage(copied);
+
+    const xOff = parseFloat(document.getElementById("xOffset").value) || 0;
+    const yOff = parseFloat(document.getElementById("yOffset").value) || 0;
+    const fSize = parseFloat(document.getElementById("fontSize").value) || 14;
+    const template = document.getElementById("template").value || "｛반명｝";
+    const label = template.replace("｛반명｝", sample.matchedClass || "OO반");
+
+    const page = previewDoc.getPage(0);
+    const { width, height } = page.getSize();
+    page.drawText(label, {
+      x: width - xOff, y: height - yOff, size: fSize, font, color: rgb(0, 0, 0)
+    });
+
+    const bytes = await previewDoc.save();
+    const loadingTask = pdfjsLib.getDocument({ data: bytes });
+    const pdf = await loadingTask.promise;
+    const pjsPage = await pdf.getPage(1);
+    const viewport = pjsPage.getViewport({ scale: 1.4 });
+    const canvas = document.createElement("canvas");
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await pjsPage.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+
+    box.innerHTML = "";
+    const img = document.createElement("img");
+    img.src = canvas.toDataURL();
+    box.appendChild(img);
+    const info = document.createElement("div");
+    info.style.fontSize = "13px";
+    info.style.color = "#64748b";
+    info.textContent = `샘플 학생: ${sample.studentName} → "${label}" 표시 위치를 확인하세요. 마음에 들지 않으면 위 숫자를 조정 후 다시 눌러보세요.`;
+    box.appendChild(info);
+  } catch (err) {
+    console.error(err);
+    box.innerHTML = "미리보기 생성 중 오류: " + err.message;
+  }
+});
+
+// ---------- STEP 6: Run full processing ----------
+document.getElementById("runBtn").addEventListener("click", async () => {
+  const statusEl = document.getElementById("runStatus");
+  const btn = document.getElementById("runBtn");
+  btn.disabled = true;
+  statusEl.textContent = "처리 중입니다... (학생 수에 따라 몇 초~수십 초 걸릴 수 있습니다)";
+  statusEl.className = "status";
+  try {
+    applyMatching();
+
+    const { PDFDocument, rgb } = PDFLib;
+    const combinedDoc = await PDFDocument.load(pdfArrayBuffer.slice(0));
+    combinedDoc.registerFontkit(fontkit);
+    const font = await combinedDoc.embedFont(fontBytes.slice(0), { subset: true });
+
+    const xOff = parseFloat(document.getElementById("xOffset").value) || 0;
+    const yOff = parseFloat(document.getElementById("yOffset").value) || 0;
+    const fSize = parseFloat(document.getElementById("fontSize").value) || 14;
+    const template = document.getElementById("template").value || "｛반명｝";
+
+    blocks.forEach(b => {
+      if (b.matchedClass) {
+        const page = combinedDoc.getPage(b.startPage);
+        const { width, height } = page.getSize();
+        const label = template.replace("｛반명｝", b.matchedClass);
+        page.drawText(label, { x: width - xOff, y: height - yOff, size: fSize, font, color: rgb(0, 0, 0) });
+      }
+    });
+
+    combinedResultBytes = await combinedDoc.save();
+
+    // 반별 그룹핑
+    const sourceForSplit = await PDFDocument.load(combinedResultBytes.slice(0));
+    const groups = new Map(); // className -> [blocks]
+    const unmatched = [];
+    blocks.forEach(b => {
+      if (b.matchedClass) {
+        if (!groups.has(b.matchedClass)) groups.set(b.matchedClass, []);
+        groups.get(b.matchedClass).push(b);
+      } else {
+        unmatched.push(b);
+      }
+    });
+
+    groupedResultDocs = {};
+    for (const [className, list] of groups.entries()) {
+      const newDoc = await PDFDocument.create();
+      for (const b of list) {
+        const idxs = [];
+        for (let p = b.startPage; p < b.endPage; p++) idxs.push(p);
+        const pages = await newDoc.copyPages(sourceForSplit, idxs);
+        pages.forEach(p => newDoc.addPage(p));
+      }
+      groupedResultDocs[className] = await newDoc.save();
+    }
+    if (unmatched.length) {
+      const newDoc = await PDFDocument.create();
+      for (const b of unmatched) {
+        const idxs = [];
+        for (let p = b.startPage; p < b.endPage; p++) idxs.push(p);
+        const pages = await newDoc.copyPages(sourceForSplit, idxs);
+        pages.forEach(p => newDoc.addPage(p));
+      }
+      groupedResultDocs["미매칭_확인필요"] = await newDoc.save();
+    }
+
+    renderResults(groups, unmatched);
+    statusEl.textContent = "✓ 처리 완료";
+    statusEl.className = "status ok";
+  } catch (err) {
+    console.error(err);
+    statusEl.textContent = "✗ 처리 중 오류: " + err.message;
+    statusEl.className = "status err";
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+function renderResults(groups, unmatched) {
+  document.getElementById("resultsCard").style.display = "block";
+  const statGrid = document.getElementById("statGrid");
+  statGrid.innerHTML = `
+    <div class="stat"><div class="num">${blocks.length}</div><div class="label">전체 학생</div></div>
+    <div class="stat ok"><div class="num">${blocks.length - unmatched.length}</div><div class="label">매칭 성공</div></div>
+    <div class="stat ${unmatched.length ? 'warn' : ''}"><div class="num">${unmatched.length}</div><div class="label">매칭 실패</div></div>
+    <div class="stat"><div class="num">${groups.size}</div><div class="label">반 개수</div></div>
+  `;
+
+  const wrap = document.getElementById("unmatchedWrap");
+  if (unmatched.length === 0) {
+    wrap.innerHTML = "";
+  } else {
+    let rows = unmatched.map(b => `<tr><td>${b.studentId}</td><td>${b.studentName}</td><td><span class="badge miss">엑셀에서 못 찾음</span></td></tr>`).join("");
+    wrap.innerHTML = `
+      <div style="margin-top:6px; font-size:13px; font-weight:600; color:#dc2626">⚠ 아래 ${unmatched.length}명은 엑셀에서 이름이 매칭되지 않았습니다. 엑셀의 이름 표기(동명이인 접미사 포함)를 확인해주세요.</div>
+      <table><thead><tr><th>응시번호</th><th>이름</th><th>상태</th></tr></thead><tbody>${rows}</tbody></table>
+    `;
+  }
+}
+
+function download(bytes, filename, mime) {
+  const blob = new Blob([bytes], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById("downloadCombinedBtn").addEventListener("click", () => {
+  if (!combinedResultBytes) { alert("먼저 처리를 실행해주세요."); return; }
+  download(combinedResultBytes, "성적표_반명삽입_통합.pdf", "application/pdf");
+});
+
+document.getElementById("downloadZipBtn").addEventListener("click", async () => {
+  if (!groupedResultDocs) { alert("먼저 처리를 실행해주세요."); return; }
+  const zip = new JSZip();
+  for (const [name, bytes] of Object.entries(groupedResultDocs)) {
+    const safeName = name.replace(/[\\/:*?"<>|]/g, "_");
+    zip.file(`${safeName}.pdf`, bytes);
+  }
+  const blob = await zip.generateAsync({ type: "blob" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = "성적표_반별_분리.zip";
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>
